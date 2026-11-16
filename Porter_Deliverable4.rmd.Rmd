@@ -1,0 +1,380 @@
+---
+title: "Electric Vehicles in Washington State: Data Exploration"
+author: "Porter Malloy"
+date: "11/08/2026"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+---
+
+```{r setup, include=FALSE}
+
+library(tidyr)
+library(dplyr)
+library(ggplot2)
+library(readr)
+library(knitr)
+```
+
+Introduction
+
+This project looks at electric cars registered in Washington State, in different cities, and which ones are the most popular. It could help someone pick which electric car to buy, and it could show which cars fit best in a given city, since cities may have more of the chargers that work with certain cars.
+
+Primary objective: clean and organize the data so I can clearly see which cars are most popular in each city.
+Secondary objectives learn what types of electric cars there are, and which cities have the most electric cars.
+
+Data source: Electric Vehicle Population Data, Battery Electric Vehicles (BEVs) and Plug-in Hybrid Electric Vehicles (PHEVs) currently registered through the Washington State Department of Licensing. Link: <https://catalog.data.gov/dataset/electric-vehicle-population-data>
+
+For this report I use only four columns from the file: make, model, city, and EV type. These are the columns I need to answer which cars are most popular in each city.
+
+# Loading the Data
+
+```{r load}
+# The CSV must be in the same folder as this .Rmd
+ev_raw <- read_csv("washington electric cars data.csv", show_col_types = FALSE)
+
+# Keep only the four columns I need, with short names
+ev <- ev_raw %>%
+  select(make = Make, model = Model, city = City, ev_type = `Electric Vehicle Type`)
+
+# Give city consistent capitalization (see the cleanliness section)
+ev <- ev %>%
+  mutate(city = gsub("\\b([a-z])", "\\U\\1", tolower(trimws(city)), perl = TRUE),
+         ev_short = ifelse(grepl("PHEV", ev_type), "PHEV", "BEV"))
+
+glimpse(ev)
+```
+
+## Colors and chart style used in the whole report
+
+```{r palette}
+# One color per category, used the same way in every chart
+type_cols <- c("BEV" = "#00838F", "PHEV" = "#E8710A")   # EV type
+type_labels <- c("BEV" = "BEV (fully electric)", "PHEV" = "PHEV (plug-in hybrid)")
+
+make_cols <- c("TESLA" = "#C0392B", "CHEVROLET" = "#E1B12C", "FORD" = "#1F3A93",
+               "NISSAN" = "#7D3C98", "KIA" = "#2E8B57", "TOYOTA" = "#8D6E63",
+               "BMW" = "#EC7FA9", "HYUNDAI" = "#5DADE2", "OTHER" = "#B0B7BF")
+top_makes <- setdiff(names(make_cols), "OTHER")
+
+neutral <- "#4A5568"   # used for charts that have only one category
+
+make_group <- function(x) factor(ifelse(x %in% top_makes, x, "OTHER"), levels = names(make_cols))
+pretty_make <- function(x) ifelse(x == "BMW", "BMW", tools::toTitleCase(tolower(x)))
+
+theme_set(theme_minimal(base_size = 12) +
+            theme(legend.position = "bottom",
+                  legend.text = element_text(size = 11),
+                  legend.title = element_text(size = 11, face = "bold"),
+                  plot.title = element_text(face = "bold")))
+```
+
+I picked the colors once so that each category keeps the same color in every chart. Teal = BEV and orange = PHEV. Each of the eight biggest companies has its own color (Tesla is red, Chevrolet gold, Ford dark blue, Nissan purple, Kia green, Toyota brown, BMW pink, Hyundai light blue), and every other make is gray. Charts that have only one category use dark slate gray.
+
+# 1. Data Dictionary
+
+```{r dictionary}
+tribble(
+  ~Variable, ~Description, ~Type,
+  "make", "Manufacturer of the vehicle (Tesla, Nissan)", "Categorical",
+  "model", "Model name of the vehicle ( Model Y, Leaf)", "Categorical",
+  "city", "City in Washington (or elsewhere) where the vehicle is registered", "Categorical",
+  "ev_type", "Battery Electric Vehicle (BEV, fully electric) or Plug-in Hybrid Electric Vehicle (PHEV, electric plus gas engine)", "Categorical"
+) %>% kable()
+```
+
+All four of my features are categorical. There are no continuous variables in this selection, so I make the numeric charts from counts. These include how many vehicles each city has and how many different models each city has.
+
+# 2. Overall Dimensions
+
+```{r dims}
+n_rows <- nrow(ev)
+n_cols_orig <- ncol(ev_raw)
+tibble(Rows = nrow(ev), `Columns kept` = 4, `Columns in original file` = n_cols_orig) %>% kable(format.args = list(big.mark = ","))
+```
+
+After selecting my columns, the data has 299,705 rows and 4 columns. The original file had 16 columns, and I kept only the four I need. Each row is one registered electric vehicle.
+
+```{r unique}
+tibble(Variable = c("make", "model", "city", "ev_type"),
+       `Distinct values` = c(n_distinct(ev$make), n_distinct(ev$model), n_distinct(ev$city), n_distinct(ev$ev_type))) %>% kable()
+```
+
+This table shows how many different values each column has. There are only two vehicle types, about 50 makes and about 200 models, but nearly 1,000 cities, so the city column has the most variety.
+
+# 3. Summary Statistics and Visualizations
+
+## 3.1 Electric vehicle type (BEV vs. PHEV)
+
+```{r type}
+type_tbl <- ev %>% count(ev_short, sort = TRUE) %>% mutate(percent = round(100 * n / sum(n), 1))
+kable(type_tbl, col.names = c("EV type", "Vehicles", "Percent (%)"), format.args = list(big.mark = ","))
+
+ggplot(type_tbl, aes(x = ev_short, y = n, fill = ev_short)) +
+  geom_col(width = 0.6) +
+  geom_text(aes(label = paste0(percent, "%")), vjust = -0.5) +
+  scale_fill_manual(values = type_cols, labels = type_labels, name = "EV type") +
+  scale_y_continuous(labels = scales::label_comma(), expand = expansion(mult = c(0, 0.1))) +
+  labs(title = "Most Registered EVs in Washington Are Fully Electric",
+       x = "EV type", y = "Number of registered vehicles")
+```
+
+the number of registered vehicles that are fully electric (BEV) and the number that are plug-in hybrids (PHEV). Variables: Types of electric cars and the number of registered cars. What it suggests: BEVs are about 80.7% of the vehicles (241,724) and PHEVs are about 19.3% (57,981), so most Washington EV owners have chosen fully electric cars instead of hybrids. Explanations: This is probably because tesla owns such a huge part of the market share and they only create fully electric cars.
+
+## 3.2 Make
+
+```{r makes}
+make_tbl <- ev %>% count(make, sort = TRUE) %>% mutate(percent = round(100 * n / sum(n), 1))
+top_make_tbl <- head(make_tbl, 10)
+kable(top_make_tbl, col.names = c("Make", "Vehicles", "Percent (%)"), format.args = list(big.mark = ","))
+
+top_make_tbl %>%
+  mutate(group = make_group(make)) %>%
+  ggplot(aes(x = reorder(pretty_make(make), n), y = n, fill = group)) +
+  geom_col() +
+  geom_text(aes(label = paste0(percent, "%")), hjust = -0.1) +
+  coord_flip() +
+  scale_fill_manual(values = make_cols, labels = pretty_make, name = "Make", drop = FALSE) +
+  scale_y_continuous(labels = scales::label_comma(), expand = expansion(mult = c(0, 0.15))) +
+  labs(title = "Company Market Share ",
+       x = "Make", y = "Number of registered vehicles")
+```
+
+What it shows: the ten makes with the most registered EVs, with each bar labeled with its share of all vehicles. Variables: company and number of registered vehicles. Gray bars (Rivian and Volvo) are makes that are not in my top eight color group. What it suggests: Tesla is first with 41.0% of all vehicles. The next makes are Chevrolet (6.8%), Ford (5.4%), Nissan (5.4%), Kia (4.9%), Toyota (4.7%), BMW (4.1%), Hyundai (4.1%), Rivian (3.3%), and Volvo (2.7%). Together these ten make up about 82.4% of all vehicles, and there are 51 makes in all. Explanations: Tesla has sold only electric cars for a long time, while other brands started later, which could explain the gap. Next i want to see which models are the most popular. 
+
+## 3.3 Model
+
+```{r models}
+model_tbl <- ev %>%
+  count(make, model, sort = TRUE) %>%
+  mutate(percent = round(100 * n / sum(n), 1))
+
+top_models <- head(model_tbl, 10)
+kable(top_models, col.names = c("Make", "Model", "Vehicles", "Percent of all EVs (%)"), format.args = list(big.mark = ","))
+
+top_models %>%
+  mutate(group = make_group(make), label = paste(pretty_make(make), model)) %>%
+  ggplot(aes(x = reorder(label, n), y = n, fill = group)) +
+  geom_col() +
+  geom_text(aes(label = paste0(percent, "%")), hjust = -0.1) +
+  coord_flip() +
+  scale_fill_manual(values = make_cols, labels = pretty_make, name = "Make", drop = FALSE) +
+  scale_y_continuous(labels = scales::label_comma(), expand = expansion(mult = c(0, 0.15))) +
+  labs(title = "Model Market Share",
+       x = "Model", y = "Number of registered vehicles")
+```
+
+What it shows: the ten most popular EV models and each one's share of all registered vehicles. Variables: make and model together, and the number of registered vehicles (bar color is make). What it suggests: the Tesla Model Y is first with 66,545 vehicles, about 22.2% of all registered EVs. The Tesla Model 3 is second at about 13.1% (39,391 vehicles). The Nissan Leaf is the most popular non-Tesla model at about 4.5 (13,453). After that come the Tesla Model S (2.6%), Chevrolet Bolt EV (2.5%), Hyundai Ioniq 5 (2.5%), Tesla Model X (2.4%), Ford Mustang Mach-E (2.3%), Volkswagen ID.4 (2.1%), and Rivian R1S (1.9%). The Model Y and Model 3 alone make up over a third of the EVs. Explanations and next steps: a few models are very popular and most are not. The Leaf has been sold for many years, which may explain its place. Next I want to check whether the same models lead in each city.
+
+## 3.4 City
+
+```{r cities}
+city_tbl <- ev %>%
+  filter(!is.na(city)) %>%
+  count(city, sort = TRUE) %>%
+  mutate(percent = round(100 * n / sum(n), 1))
+
+top_cities <- head(city_tbl, 10)
+kable(top_cities, col.names = c("City", "Vehicles", "Percent of all EVs (%)"), format.args = list(big.mark = ","))
+
+ggplot(top_cities, aes(x = reorder(city, n), y = n)) +
+  geom_col(fill = neutral) +
+  geom_text(aes(label = paste0(percent, "%")), hjust = -0.1) +
+  coord_flip() +
+  scale_y_continuous(labels = scales::label_comma(), expand = expansion(mult = c(0, 0.15))) +
+  labs(title = "Percentage Share of EV's Per City",
+       x = "City", y = "Number of registered vehicles")
+```
+
+What it shows: the ten cities with the most registered EVs, labeled with each city's share of all vehicles. Variables: city and the number of registered vehicles (the shares are out of the 299,694 vehicles that have a city listed). What it suggests: Seattle has 45,469 vehicles, about 15.2% of the total. Bellevue is second at about 4.8% (14,386), followed by Vancouver (3.7%), Redmond (3.4%), Bothell (3.3%), Kirkland (2.8%), Sammamish (2.7%), Renton (2.6%), Olympia (2.3%), and Tacoma (2.2%). The top 5 cities hold about 30.4% of all EVs and the top 10 hold about 43.1%.  
+
+### Distribution: how many EVs does a typical city have?
+
+```{r city-hist}
+ggplot(city_tbl, aes(x = n)) +
+  geom_histogram(bins = 40, fill = neutral, color = "white") +
+  scale_x_log10(labels = scales::label_comma()) +
+  labs(title = "Number of Cities With Amount Ev's Per city",
+       x = "Registered EVs in the city (log scale)", y = "Number of cities")
+```
+
+What it shows: how many cities fall into each range of vehicle counts (the x-axis is on a log scale). Variables: the number of vehicles per city, made from city. What it suggests: the data is very skewed. The median city has only 3 vehicles, while the average is about 319 because of a few huge cities like Seattle. About 63% of the 939  cities (593 of them) have 10 or fewer vehicles, and only 65 cities have 1,000 or more. Explanations and next steps: many places in Washington are small towns with very few EVs. This means that any "most popular car" result for a small city rests on only a few cars, so I plan to only compare cities with a minimum number of vehicles, such as 100 or 1,000.
+
+## 3.5 Most popular models in each of the top 5 cities 
+
+```{r top-by-city}
+top5 <- head(city_tbl$city, 5)
+ev %>%
+  filter(city %in% top5) %>%
+  count(city, make, model, sort = TRUE) %>%
+  group_by(city) %>%
+  slice_max(n, n = 3, with_ties = FALSE) %>%
+  ungroup() %>%
+  kable(caption = "Top 3 models in each of the 5 cities with the most EVs", format.args = list(big.mark = ","))
+```
+
+This table starts on my main goal. It shows the three most popular models in each of the five biggest EV cities. The same two Tesla models come up at the top in these cities, so the top models are not very different from city to city.
+
+```{r top-non-tesla}
+ev %>%
+  filter(city %in% top5, make != "TESLA") %>%
+  count(city, make, model, sort = TRUE) %>%
+  group_by(city) %>%
+  slice_max(n, n = 3, with_ties = FALSE) %>%
+  ungroup() %>%
+  kable(caption = "Top 3 non-Tesla models in each of the 5 cities with the most EVs", format.args = list(big.mark = ","))
+```
+
+Because Tesla is so dominant, I also removed it to see what else is popular. This table shows that once Tesla is excluded, the Nissan Leaf is the top car in all five cities, but the cars behind it differ. Examples are the Hyundai Ioniq 5, Rivian R1S, BMW X5, Chevrolet Bolt EV, and Toyota RAV4 Prime. So the rankings differ more from city to city.
+
+## 3.6 Relationship between numbers of EVs and different ev models
+
+```{r scatter}
+city_stats <- ev %>%
+  filter(!is.na(city)) %>%
+  group_by(city) %>%
+  summarise(vehicles = n(), distinct_models = n_distinct(model), .groups = "drop")
+
+r_log <- round(cor(log10(city_stats$vehicles), log10(city_stats$distinct_models)), 2)
+
+ggplot(city_stats, aes(x = vehicles, y = distinct_models)) +
+  geom_point(alpha = 0.5, color = neutral, size = 2) +
+  geom_smooth(method = "lm", formula = y ~ x, se = FALSE, color = "#1A202C", linetype = "dashed") +
+  geom_text(data = slice_max(city_stats, vehicles, n = 4), aes(label = city), vjust = 1.6, size = 3.5) +
+  scale_x_log10(labels = scales::label_comma()) +
+  scale_y_log10() +
+  labs(title = "Cities Variety of Differnt Models",
+       x = "Registered EVs in the city (log scale)",
+       y = "Different EV models in the city (log scale)")
+```
+
+What it shows: each dot is one city. The x-axis is how many EVs are registered there and the y-axis is how many different models of EV appear there (both on log scales, with a dashed trend line). Variables: the number of vehicles per city (from city) and the number of distinct models are in that city. What it suggests: the relationship is very strong. The correlation on the log scales is about 98%. The biggest cities (Seattle, Bellevue, Vancouver, and others) have around 150 to 185 different models, while cities with 5 or fewer vehicles have only about 1 or 2. Explanations and next steps: Among cities with 1,000 or more vehicles the number of models is only between about 91 and 183, so large cities level off and have a similar variety. I want to check how much variety is spread across many models or concentrated in a few top ones.
+
+## 3.7 A third variable shown with color
+
+### EV type by make
+
+```{r type-by-make}
+type_make <- ev %>%
+  filter(make %in% head(make_tbl$make, 10)) %>%
+  count(make, ev_short) %>%
+  group_by(make) %>%
+  mutate(pct = n / sum(n)) %>%
+  ungroup()
+
+make_order <- type_make %>% filter(ev_short == "BEV") %>% arrange(pct) %>% pull(make)
+
+ggplot(type_make, aes(x = factor(make, levels = make_order), y = pct, fill = ev_short)) +
+  geom_col() +
+  coord_flip() +
+  scale_x_discrete(labels = pretty_make) +
+  scale_fill_manual(values = type_cols, labels = type_labels, name = "EV type") +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(title = "Companies Percentage of Types of EV's",
+       x = "Make", y = "Share of the make's registered vehicles")
+```
+
+What it shows: for each of the ten biggest makes, the share of its vehicles that are BEV (teal) and PHEV (orange). Variables: make on the y-axis and ev_type as the color. What it suggests: Tesla (100%), Rivian (100%) and Nissan (99.9%) are almost entirely BEV. Hyundai (88.9%), Chevrolet (78.3%), and Ford (76.0%) are mostly BEV, Kia is 70.0% BEV, and BMW (44.1%), Volvo (35.2%) and Toyota (22.8%) have more PHEVs. So the 80.7% BEV share overall hides big differences between brands. Explanations and next steps: brands that started with plug-in hybrids (like Toyota and Volvo) still have many of them on the road.
+### Make mix in the biggest cities
+
+```{r make-mix}
+top8_cities <- head(city_tbl$city, 8)
+
+make_mix <- ev %>%
+  filter(city %in% top8_cities) %>%
+  mutate(group = make_group(make)) %>%
+  count(city, group) %>%
+  group_by(city) %>%
+  mutate(pct = n / sum(n)) %>%
+  ungroup()
+
+tesla_order <- make_mix %>% filter(group == "TESLA") %>% arrange(pct) %>% pull(city)
+
+ggplot(make_mix, aes(x = factor(city, levels = tesla_order), y = pct, fill = group)) +
+  geom_col() +
+  coord_flip() +
+  scale_fill_manual(values = make_cols, labels = pretty_make, name = "Make", drop = FALSE) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  guides(fill = guide_legend(nrow = 2)) +
+  labs(title = "Market Share of Each Company in Each City",
+       x = "City (8 cities with the most EVs)", y = "Share of the city's registered vehicles")
+```
+
+What it shows: for the eight cities with the most EVs, the share of vehicles from each make, with the cities ordered by their Tesla share. Variables: city on the y-axis and make as the color (all makes outside the top eight are in gray). What it suggests: the cities roughly follow the same trend. Tesla is 57.4% of the vehicles in Sammamish and 57.3% in Bellevue, about 55.8% in Redmond and 54.8% in Bothell, but only 38.3% in Vancouver and 31.9% in Seattle. Seattle and Vancouver have more Chevrolet, Nissan, and Toyota than the other cities. 
+
+# 4. Data Cleanliness
+
+## 4.1 Missing values
+
+```{r na}
+na_tbl <- tibble(Variable = c("make", "model", "city", "ev_type"),
+                 Missing = c(sum(is.na(ev$make)), sum(is.na(ev$model)), sum(is.na(ev$city)), sum(is.na(ev$ev_type)))) %>%
+  mutate(Percent = round(100 * Missing / nrow(ev), 3))
+kable(na_tbl)
+```
+
+This table counts the empty (NA) cells in each column. Make, model, and EV type have no missing values. City has 11 missing values out of about 300,000 rows, which is a tiny share. I leave those rows out whenever I count by city and keep them otherwise.
+
+## 4.2 Spelling and consistency
+
+```{r spelling}
+# Check the ORIGINAL city names for names that differ only by capitalization
+city_issue <- ev_raw %>%
+  distinct(City) %>%
+  filter(!is.na(City)) %>%
+  mutate(clean = tolower(trimws(City))) %>%
+  group_by(clean) %>% filter(n() > 1) %>% arrange(clean)
+kable(city_issue %>% select(City), caption = "City names spelled with different capitalization in the raw data")
+
+# Models whose name includes the vehicle type in parentheses
+paren_models <- ev %>% filter(grepl("\\(", model)) %>% distinct(make, model)
+kable(paren_models, caption = "Model names that contain extra text in parentheses")
+
+# Very rare makes
+rare_makes <- make_tbl %>% filter(n < 10)
+```
+
+A few city names were spelled with different capitalization, such as "McCleary" and "Mccleary." Left alone, R would count them as two different cities. I fixed this when loading the data by converting every city to the same capitalization. Make names are consistent (all capital letters). Some model names are harder to read, since some include extra text like "(PHEV)" in the model name, and many are just codes like "330E" or "I3," so I need to be careful when grouping models. There are also 9 makes with fewer than 10 cars. I keep them in, but they will not matter much for the "most popular" results.
+
+## 4.3 Duplicates and observations removed
+
+```{r dups}
+dup_rows <- sum(duplicated(ev))
+print(dup_rows)
+```
+
+With only four columns, 278,678 rows look identical to another row. This is expected and is not an error, because thousands of people own the same make and model in the same city. Each row is a separate car, so I dont remove them. So far I have not removed any rows from the data.
+
+## 4.4 Are features related?
+
+```{r related}
+make_type <- ev %>%
+  group_by(make) %>%
+  summarise(vehicles = n(), pct_BEV = round(100 * mean(ev_short == "BEV"), 1)) %>%
+  arrange(desc(vehicles)) %>%
+  head(10)
+kable(make_type, col.names = c("Make", "Vehicles", "Percent BEV (%)"), caption = "Share of vehicles that are fully electric (BEV), for the 10 biggest makes", format.args = list(big.mark = ","))
+```
+
+Make and EV type are clearly related. Tesla is 100% BEV, while other makes such as Ford and Toyota sell a mix of BEVs and plug-in hybrids. Make and model are also strongly related, since each model belongs to one make (for example, Model Y is always Tesla), so model carries the same information as make plus more detail. City and make are related too, as the Tesla share by city chart above shows.
+
+# Discussion
+
+My overall impression is that this dataset is large, fairly tidy, and a good fit for my question about popular EVs in Washington cities. After keeping only the make, model, city, and EV type columns, I have 299,705 vehicles across 939 cities. The most interesting findings are that Tesla makes up about 41% of all registrations (the Model Y and Model 3 are the top two models by a wide margin), that registrations are concentrated in a few cities (led by Seattle, then Bellevue, Vancouver and Redmond), and that about 81% of the vehicles are fully electric (BEV). The cleaning checks found only small problems: 11 missing cities, a few city names with inconsistent capitalization, and some model names that are messy or contain extra text.
+
+I have a few questions and concerns about the data. First, this is a snapshot of currently registered vehicles, not sales over time, so it can tell me what is popular now but not how popularity changed. Second, the data does not include charger locations, which is what my original idea about compatibility depends on, so I would have to look for a second dataset or limit my claims to "most popular cars per city." Third, large cities naturally have more cars, and because Tesla is so dominant, the "most popular car" is the same in almost every big city, which makes the main question less interesting. Fourth, most cities have only a few vehicles, so results for small cities will not be reliable.
+
+For my next step, I plan to focus on my main objective. I will use dplyr to group by city and then by make and model, find the top models in each city, and compare them using faceted bar charts in ggplot2. Because Tesla dominates, I will look at both the overall ranking and the ranking without Tesla, and I will compare each city's share of each model instead of raw counts. I will also compare BEVs and PHEVs across cities. I will limit the city comparison to cities with enough vehicles (for example, at least 100), and I will clean the model names so the same car is not counted under different names.
+
+# Overall Take
+
+Through this first stage I have learned that Washington's EV market is very concentrated. One make (Tesla, about 41%) and two models (the Model Y and Model 3, about 35% together) account for a large part of the data, about four out of five vehicles are fully electric, and Seattle alone has about 15% of all EVs. I also learned that the number of vehicles per city is very uneven. The median city has only 3 EVs, while 65 cities have 1,000 or more, so most of my analysis will be about the larger cities. The charts showed that cities are not identical: Tesla's share ranges from about 32% in Seattle to about 57% in Sammamish and Bellevue, and brands differ a lot in how many BEVs versus PHEVs they have.
+
+What surprised me most was how dominant Tesla is, and how different the Tesla share is from city to city. I expected the same cars to be popular everywhere, and that is true for the top two models, but not for the rest of the list. I was also surprised that the Nissan Leaf is the most popular non-Tesla car in all five of the biggest cities, and that most cities have almost no data. Another surprise was how much cleaning was needed in the city column, because small differences in capitalization would have split one city into two.
+
+The questions I still want to answer are which non-Tesla models lead in each city, whether the differences between cities are real or only come from small samples, and whether there is any way to connect these cars to charger availability, since that was my original reason for the project. For my draft, I plan to clean the model names, limit the city comparison to cities with enough vehicles, build the city-by-model table and charts for my main objective (with and without Tesla), and write clear conclusions about which cars are most popular in each major city. 
+
+# References
+
+- Washington State Department of Licensing. *Electric Vehicle Population Data*. Data.gov. <https://catalog.data.gov/dataset/electric-vehicle-population-data>
